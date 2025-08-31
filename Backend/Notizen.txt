@@ -1,0 +1,6 @@
+Scraper.py:
+
+[x] Beim Scrapen nicht immer neues Window öffnen, 
+    sondern so lösen das Chromium im Hintergrund bleibt.
+
+[ ]  Name des JS Elements ungünstige Lösung besser Strucktur der Webseite 
