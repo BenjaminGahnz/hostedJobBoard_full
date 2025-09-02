@@ -1,10 +1,12 @@
-from playwright.async_api import async_playwright, TimeoutError as PlaywrightTimeoutError
 
+
+import asyncio
+from playwright.async_api import async_playwright, TimeoutError as PlaywrightTimeoutError
 
 async def scrape_detail(query: str):
     """
     Launches a single headed browser instance to perform the entire scraping process.
-    The browser window will remain visible while the script scrapes job details from each link.
+    Returns a list of scraped job dictionaries.
     """
     job_data = []
     url = f"https://www.google.com/search?q={query}+jobs+in+leipzig&udm=8&gl=us"
@@ -19,6 +21,7 @@ async def scrape_detail(query: str):
                 user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/98.0.4758.102 Safari/537.36",
                 viewport={'width': 1366, 'height': 768}
             )
+            # We will use this single page for all scraping.
             page = await context.new_page()
 
             # Go to page
@@ -28,7 +31,7 @@ async def scrape_detail(query: str):
             except PlaywrightTimeoutError:
                 print("Timeout navigating to the page.")
                 await page.screenshot(path="debug_goto_timeout.png")
-                return [{"error": "Timeout during initial page load."}]
+                return []
 
             # Accept Cookies
             consent_selectors = [
@@ -52,7 +55,7 @@ async def scrape_detail(query: str):
                 print("Could not find or click any known consent button. Proceeding...")
                 await page.screenshot(path="debug_no_consent_clicked.png")
 
-            # Click first Link
+            # Click first Link to activate the sidebar UI
             first_job_link_in_list_selector = "a.MQUd2b"
             print(f"Attempting to click the first job listing ('{first_job_link_in_list_selector}') to activate job UI.")
             try:
@@ -78,50 +81,44 @@ async def scrape_detail(query: str):
                     break
                 previous_height = current_height
 
-            # Extract all Job Links
+            # Extract all Job Link Locators
             job_links_locator = page.locator("a.MQUd2b")
-            job_links = []
             count = await job_links_locator.count()
-            print(f"Found {count} job links.")
-
-            for i in range(count):
-                try:
-                    job_link_locator = job_links_locator.nth(i)
-                    job_link_url = await job_link_locator.get_attribute("href")
-                    if job_link_url:
-                        job_links.append(job_link_url)
-                        print(f"Link {i+1}: {job_link_url}")
-                except Exception as e:
-                    print(f"Error extracting link {i+1}: {e}")
-
-            print("")
-
-            if not job_links:
-                print("No job links found. Aborting detail scraping.")
+            print(f"Found {count} job listings.")
+            
+            if count == 0:
+                print("No job listings found. Aborting detail scraping.")
                 return []
 
-            # --- Scraping job details in the same browser ---
-            print(f"--- Scraping details for {len(job_links)} jobs ---")
-            # Reuse the same page object to navigate to each job link.
-            for i, job_link in enumerate(job_links): # Use a new page for each job for better isolation
-                detail_page = None
+            # --- Scraping job details from the sidebar ---
+            print(f"--- Scraping details for {count} jobs ---")
+            for i in range(count):
                 try:
-                    detail_page = await context.new_page()
-                    print(f"Scraping details for job {i + 1}/{len(job_links)}: {job_link}")
-                    await detail_page.goto(job_link, wait_until="domcontentloaded", timeout=60000)
+                    job_listing_loc = job_links_locator.nth(i)
+                    job_link_url = await job_listing_loc.get_attribute("href")
+                    
+                    # Click the job listing to load details in the sidebar
+                    await job_listing_loc.click(timeout=10000)
+                    await page.wait_for_timeout(1500) # Wait for sidebar to load
 
-                    # Since we navigate on the same page, we can always use .first()
-                    job_title_loc = detail_page.locator("h1.cS4Vcb-pGL6qe-IRrXtf").first
+                    print(f"Scraping details for job {i + 1}/{count}")
+                    
+                    # --- Extract details from the sidebar using the main page object ---
+                    job_title_loc = page.locator("h1.cS4Vcb-pGL6qe-IRrXtf").first
                     job_title = await job_title_loc.text_content(timeout=7000)
 
-                    job_description_loc = detail_page.locator("span.hkXmid").first
-                    additional_description_loc = detail_page.locator("span.us2QZb").first
-                    job_description = await job_description_loc.text_content(timeout=5000)
-                    additional_description = await additional_description_loc.text_content(timeout=5000)
-                    full_description = f"{job_description.strip()} {additional_description.strip()}"
+                    job_description_loc = page.locator("span.hkXmid").first
+                    additional_description_loc = page.locator("span.us2QZb").first
+                    
+                    # Changed from text_content() to inner_html() to get the markup
+                    job_description_html = await job_description_loc.inner_html(timeout=5000)
+                    additional_description_html = await additional_description_loc.inner_html(timeout=5000)
+                    
+                    # Concatenate the HTML strings
+                    full_description = f"{job_description_html.strip()} {additional_description_html.strip()}"
 
                     # --- Extract Apply Links ---
-                    div_locator = detail_page.locator("div.yVRmze-s2gQvd.nNzjpf-cS4Vcb-PvZLI-DklQXe").first
+                    div_locator = page.locator("div.yVRmze-s2gQvd.nNzjpf-cS4Vcb-PvZLI-DklQXe").first
                     a_tags_locator = div_locator.locator("a")
                     apply_links = []
                     a_tags_count = await a_tags_locator.count()
@@ -133,7 +130,7 @@ async def scrape_detail(query: str):
                     print(f"  > Extracted {len(apply_links)} apply links.")
 
                     # --- Extract Company, Location, Source ---
-                    extra_infos_loc = detail_page.locator("div.waQ7qe.cS4Vcb-pGL6qe-ysgGef").first
+                    extra_infos_loc = page.locator("div.waQ7qe.cS4Vcb-pGL6qe-ysgGef").first
                     extra_infos = await extra_infos_loc.text_content(timeout=5000)
                     parts = extra_infos.split("•")
                     company = parts[0].strip() if len(parts) > 0 else "Unknown Company"
@@ -144,23 +141,30 @@ async def scrape_detail(query: str):
                     job_data.append({
                         "title": job_title.strip(),
                         "description": full_description.strip(),
-                        "url": job_link.strip(),
+                        "url": job_link_url.strip(),
                         "company": company,
                         "location": location,
                         "source": source,
                         "apply_links": apply_links
                     })
                 except Exception as e:
-                    print(f"--> Failed to extract details for job {i+1} ({job_link}): {e}")
-                    if detail_page:
-                        await detail_page.screenshot(path=f"debug_extraction_error_job_{i+1}.png")
+                    print(f"--> Failed to extract details for job {i+1}: {e}")
+                    await page.screenshot(path=f"debug_extraction_error_job_{i+1}.png")
                     continue # Move to the next job
-                finally:
-                    if detail_page:
-                        await detail_page.close()
         except Exception as e:
             print(f"An error occurred during Playwright execution: {e}")
+            return job_data # Return any data scraped before the error
         finally:
             if browser:
                 await browser.close()
+    
+    print(f"--- Scraper finished. Found {len(job_data)} jobs. ---")
     return job_data
+
+if __name__ == '__main__':
+    # This block allows you to run the scraper directly for testing.
+    print("--- Running scraper directly for testing ---")
+    test_jobs = asyncio.run(scrape_detail("Software Engineer"))
+    print(f"--- Test finished. Scraped {len(test_jobs)} jobs. ---")
+    for job in test_jobs:
+        print(f"  - {job['title']} at {job['company']}")

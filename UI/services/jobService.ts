@@ -4,6 +4,9 @@ import type { JobListing, FilterOptions, ActiveFilters } from '../types';
 // It must be an absolute URL to the server where your Python API is running.
 const API_BASE_URL = 'http://localhost:8000/api/v1';
 
+// Needed for Listner
+const SCRAPER_API_URL = 'http://localhost:9000';
+
 
 /**
  * A robust fetch wrapper to handle JSON parsing and errors gracefully.
@@ -48,7 +51,8 @@ const apiFetch = async (url: string, options: RequestInit = {}) => {
 
 export const fetchJobs = async (
   filters: ActiveFilters,
-  page: number
+  page: number,
+  favoritesFilter: { showOnly: boolean; favoriteIds: Set<number> }
 ): Promise<{ jobs: JobListing[]; totalPages: number }> => {
   // Construct query parameters from the filters and pagination state.
   const params = new URLSearchParams();
@@ -66,7 +70,14 @@ export const fetchJobs = async (
   }
 
   const url = `${API_BASE_URL}/jobs?${params.toString()}`;
-  return apiFetch(url);
+  let { jobs, totalPages } = await apiFetch(url);
+
+  // This filtering is done on the client-side after fetching.
+  if (favoritesFilter.showOnly) {
+    jobs = jobs.filter(job => favoritesFilter.favoriteIds.has(job.id));
+  }
+
+  return { jobs, totalPages };
 };
 
 export const fetchFilters = async (): Promise<FilterOptions> => {
@@ -75,12 +86,13 @@ export const fetchFilters = async (): Promise<FilterOptions> => {
 };
 
 /**
- * Triggers the backend scraping process for a given search query.
+ * Triggers the local Python listener script to start the scraping process.
  * @param query The term to search for new jobs.
  * @returns A confirmation message from the server.
  */
 export const startScraping = async (query: string): Promise<{ message: string }> => {
-  const url = `${API_BASE_URL}/jobs/scrape`;
+  // This now points to your new local_server.py script.
+  const url = `${SCRAPER_API_URL}/scrape`;
   return apiFetch(url, {
     method: 'POST',
     headers: {

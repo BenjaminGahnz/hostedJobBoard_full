@@ -14,7 +14,7 @@ import ScraperControl from './ScraperControl';
 
 const getInitialStateFromURL = () => {
   if (typeof window === 'undefined') {
-    return { filters: {}, page: 1 };
+    return { filters: {}, page: 1, showFavorites: false };
   }
   const params = new URLSearchParams(window.location.search);
   const filters: ActiveFilters = {};
@@ -22,7 +22,8 @@ const getInitialStateFromURL = () => {
   if (params.has('location')) filters.location = params.get('location')!;
   if (params.has('company_name')) filters.company_name = params.get('company_name')!;
   const page = parseInt(params.get('page') || '1', 10);
-  return { filters, page };
+  const showFavorites = params.get('favorites') === 'true';
+  return { filters, page, showFavorites };
 };
 
 const JobBoard: React.FC = () => {
@@ -32,7 +33,18 @@ const JobBoard: React.FC = () => {
     company_names: [],
     employment_types: [],
   });
+  
+  const [favorites, setFavorites] = useState<Set<number>>(() => {
+    try {
+        const item = window.localStorage.getItem('jobFavorites');
+        return item ? new Set(JSON.parse(item)) : new Set();
+    } catch (error) {
+        console.error("Could not read favorites from localStorage", error);
+        return new Set();
+    }
+  });
 
+  const [showFavoritesOnly, setShowFavoritesOnly] = useState(() => getInitialStateFromURL().showFavorites);
   const [activeFilters, setActiveFilters] = useState<ActiveFilters>(() => getInitialStateFromURL().filters);
   const [searchInputValue, setSearchInputValue] = useState(() => getInitialStateFromURL().filters.search_query || '');
   const debouncedSearchQuery = useDebounce(searchInputValue, 500);
@@ -44,44 +56,47 @@ const JobBoard: React.FC = () => {
   const [totalPages, setTotalPages] = useState<number>(1);
   const [isFilterPanelOpen, setIsFilterPanelOpen] = useState<boolean>(false);
 
-  // State for the new scraper functionality
   const [scrapeQuery, setScrapeQuery] = useState('');
   const [isScraping, setIsScraping] = useState(false);
   const [scrapeStatus, setScrapeStatus] = useState<{type: 'success' | 'error', message: string} | null>(null);
 
-
-  // Effect to update active filters from debounced search
   useEffect(() => {
-    // This check prevents an extra API call on initial load if search is in URL
+    try {
+        window.localStorage.setItem('jobFavorites', JSON.stringify(Array.from(favorites)));
+    } catch (error) {
+        console.error("Could not save favorites to localStorage", error);
+    }
+  }, [favorites]);
+
+  useEffect(() => {
     if (debouncedSearchQuery !== (activeFilters.search_query || '')) {
       setActiveFilters(prev => ({ ...prev, search_query: debouncedSearchQuery || undefined }));
       setCurrentPage(1);
     }
   }, [debouncedSearchQuery, activeFilters.search_query]);
   
-  // Effect to update URL when state changes
   useEffect(() => {
     const params = new URLSearchParams();
     if (activeFilters.search_query) params.set('search_query', activeFilters.search_query);
     if (activeFilters.location) params.set('location', activeFilters.location);
     if (activeFilters.company_name) params.set('company_name', activeFilters.company_name);
+    if (showFavoritesOnly) params.set('favorites', 'true');
     if (currentPage > 1) params.set('page', currentPage.toString());
 
     const newSearch = params.toString();
     const newUrl = `${window.location.pathname}${newSearch ? `?${newSearch}` : ''}`;
     
-    // Only push state if the URL is different to avoid duplicate history entries
     if (newUrl !== `${window.location.pathname}${window.location.search}`) {
       window.history.pushState({ path: newUrl }, '', newUrl);
     }
-  }, [activeFilters, currentPage]);
+  }, [activeFilters, currentPage, showFavoritesOnly]);
 
-  // Effect to handle browser back/forward buttons
   useEffect(() => {
     const handlePopState = () => {
-      const { filters, page } = getInitialStateFromURL();
+      const { filters, page, showFavorites } = getInitialStateFromURL();
       setActiveFilters(filters);
       setCurrentPage(page);
+      setShowFavoritesOnly(showFavorites);
       setSearchInputValue(filters.search_query || '');
     };
 
@@ -100,7 +115,9 @@ const JobBoard: React.FC = () => {
         delete filtersToFetch.search_query;
       }
       
-      const { jobs: fetchedJobs, totalPages: fetchedTotalPages } = await fetchJobs(filtersToFetch, currentPage);
+      const favoritesFilter = { showOnly: showFavoritesOnly, favoriteIds: favorites };
+      const { jobs: fetchedJobs, totalPages: fetchedTotalPages } = await fetchJobs(filtersToFetch, currentPage, favoritesFilter);
+      
       setJobs(fetchedJobs);
       setTotalPages(fetchedTotalPages);
     } catch (err) {
@@ -108,7 +125,7 @@ const JobBoard: React.FC = () => {
     } finally {
       setIsLoading(false);
     }
-  }, [activeFilters, currentPage]);
+  }, [activeFilters, currentPage, showFavoritesOnly, favorites]);
 
   useEffect(() => {
     loadJobs();
@@ -125,6 +142,18 @@ const JobBoard: React.FC = () => {
     };
     loadFilterOptions();
   }, []);
+
+  const handleToggleFavorite = (jobId: number) => {
+    setFavorites(prevFavorites => {
+        const newFavorites = new Set(prevFavorites);
+        if (newFavorites.has(jobId)) {
+            newFavorites.delete(jobId);
+        } else {
+            newFavorites.add(jobId);
+        }
+        return newFavorites;
+    });
+  };
   
   const handleFilterChange = <K extends keyof ActiveFilters>(key: K, value: ActiveFilters[K]) => {
     if (key === 'search_query') {
@@ -151,8 +180,14 @@ const JobBoard: React.FC = () => {
   const handleClearFilters = () => {
     setActiveFilters({});
     setSearchInputValue('');
+    setShowFavoritesOnly(false);
     setCurrentPage(1);
   };
+  
+  const handleShowFavoritesChange = (value: boolean) => {
+      setShowFavoritesOnly(value);
+      setCurrentPage(1);
+  }
 
   const handlePageChange = (page: number) => {
     setCurrentPage(page);
@@ -169,9 +204,8 @@ const JobBoard: React.FC = () => {
     try {
         const result = await startScraping(scrapeQuery);
         setScrapeStatus({ type: 'success', message: result.message });
-        setScrapeQuery(''); // Clear input on success
-        loadJobs(); // Refresh job list to show new jobs
-        // Also refresh filter options in case new companies/locations were added
+        setScrapeQuery(''); 
+        loadJobs(); 
         fetchFilters().then(setFilterOptions);
     } catch (err) {
         setScrapeStatus({ type: 'error', message: (err as Error).message });
@@ -180,7 +214,7 @@ const JobBoard: React.FC = () => {
     }
   };
   
-  const hasActiveFilters = Object.values(activeFilters).some(val => val);
+  const hasActiveFilters = Object.values(activeFilters).some(val => val) || showFavoritesOnly;
 
   return (
     <div className="lg:grid lg:grid-cols-12 lg:gap-8">
@@ -192,6 +226,8 @@ const JobBoard: React.FC = () => {
             onClearFilters={handleClearFilters}
             isOpen={isFilterPanelOpen}
             onClose={() => setIsFilterPanelOpen(false)}
+            showFavoritesOnly={showFavoritesOnly}
+            onShowFavoritesChange={handleShowFavoritesChange}
         />
       </div>
 
@@ -222,13 +258,24 @@ const JobBoard: React.FC = () => {
           <ErrorMessage message={error} />
         ) : (
           <>
-            <JobList jobs={jobs} onSelectJob={setSelectedJob} hasActiveFilters={hasActiveFilters} />
-            <Pagination currentPage={currentPage} totalPages={totalPages} onPageChange={handlePageChange} />
+            <JobList 
+              jobs={jobs} 
+              onSelectJob={setSelectedJob} 
+              hasActiveFilters={hasActiveFilters}
+              favorites={favorites}
+              onToggleFavorite={handleToggleFavorite}
+            />
+            {jobs.length > 0 && <Pagination currentPage={currentPage} totalPages={totalPages} onPageChange={handlePageChange} />}
           </>
         )}
       </div>
 
-      <JobDetailModal job={selectedJob} onClose={() => setSelectedJob(null)} />
+      <JobDetailModal 
+        job={selectedJob} 
+        onClose={() => setSelectedJob(null)}
+        isFavorite={selectedJob ? favorites.has(selectedJob.id) : false}
+        onToggleFavorite={handleToggleFavorite}
+      />
     </div>
   );
 };

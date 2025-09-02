@@ -4,13 +4,16 @@ import CloseIcon from './icons/CloseIcon';
 import LocationIcon from './icons/LocationIcon';
 import CalendarIcon from './icons/CalendarIcon';
 import ExternalLinkIcon from './icons/ExternalLinkIcon';
+import StarIcon from './icons/StarIcon';
 
 interface JobDetailModalProps {
   job: JobListing | null;
   onClose: () => void;
+  isFavorite: boolean;
+  onToggleFavorite: (jobId: number) => void;
 }
 
-const JobDetailModal: React.FC<JobDetailModalProps> = ({ job, onClose }) => {
+const JobDetailModal: React.FC<JobDetailModalProps> = ({ job, onClose, isFavorite, onToggleFavorite }) => {
   const modalRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
@@ -62,6 +65,11 @@ const JobDetailModal: React.FC<JobDetailModalProps> = ({ job, onClose }) => {
     return location.city || location.country || null;
   };
   
+  const handleFavoriteClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    onToggleFavorite(job!.id);
+  };
+
   const locationString = formatLocation(job.location);
 
   return (
@@ -83,13 +91,22 @@ const JobDetailModal: React.FC<JobDetailModalProps> = ({ job, onClose }) => {
               <h2 id="job-title" className="text-2xl font-bold text-slate-900">{job.title}</h2>
               <p className="text-slate-600 font-medium text-lg">{job.company}</p>
             </div>
-            <button
-              onClick={onClose}
-              className="p-2 rounded-full text-slate-500 hover:bg-slate-100 transition-colors"
-              aria-label="Close job details"
-            >
-              <CloseIcon className="w-6 h-6" />
-            </button>
+            <div className="flex items-center space-x-2">
+              <button
+                onClick={handleFavoriteClick}
+                className={`p-2 rounded-full transition-colors ${isFavorite ? 'text-yellow-500' : 'text-slate-400'} hover:bg-slate-100`}
+                aria-label={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+              >
+                <StarIcon isFavorite={isFavorite} className="w-6 h-6" />
+              </button>
+              <button
+                onClick={onClose}
+                className="p-2 rounded-full text-slate-500 hover:bg-slate-100 transition-colors"
+                aria-label="Close job details"
+              >
+                <CloseIcon className="w-6 h-6" />
+              </button>
+            </div>
           </div>
           <div className="mt-4 flex flex-wrap gap-x-6 gap-y-2 text-sm text-slate-500">
              {locationString && <div className="flex items-center"><LocationIcon className="w-4 h-4 mr-1.5" /> {locationString}</div>}

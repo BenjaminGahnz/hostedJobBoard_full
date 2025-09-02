@@ -10,6 +10,8 @@ interface FilterPanelProps {
   onClearFilters: () => void;
   isOpen: boolean;
   onClose: () => void;
+  showFavoritesOnly: boolean;
+  onShowFavoritesChange: (value: boolean) => void;
 }
 
 const FilterPanel: React.FC<FilterPanelProps> = ({
@@ -18,7 +20,9 @@ const FilterPanel: React.FC<FilterPanelProps> = ({
   onFilterChange,
   onClearFilters,
   isOpen,
-  onClose
+  onClose,
+  showFavoritesOnly,
+  onShowFavoritesChange,
 }) => {
   const handleSelectChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const { name, value } = e.target;
@@ -84,6 +88,31 @@ const FilterPanel: React.FC<FilterPanelProps> = ({
             </select>
              <ChevronDownIcon className="w-5 h-5 text-slate-400 absolute right-3 top-9 pointer-events-none" />
           </div>
+
+          <div className="border-t border-slate-200 pt-6">
+            <div className="flex items-center justify-between">
+                <label htmlFor="favorites-only" className="text-sm font-medium text-slate-700">
+                    Show Favorites Only
+                </label>
+                <button
+                    type="button"
+                    className={`${
+                    showFavoritesOnly ? 'bg-blue-600' : 'bg-slate-200'
+                    } relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2`}
+                    role="switch"
+                    aria-checked={showFavoritesOnly}
+                    onClick={() => onShowFavoritesChange(!showFavoritesOnly)}
+                    id="favorites-only"
+                >
+                    <span
+                    className={`${
+                        showFavoritesOnly ? 'translate-x-5' : 'translate-x-0'
+                    } pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out`}
+                    />
+                </button>
+            </div>
+          </div>
+
 
           <button
             onClick={onClearFilters}

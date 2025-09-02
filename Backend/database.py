@@ -2,7 +2,7 @@ import sqlite3
 from datetime import datetime
 
 class Database:
-    def __init__(self, db_name="job_board.db"):
+    def __init__(self, db_name="my_jobs.db"):
         """
         Initializes the database connection and creates tables if they don't exist.
         :param db_name: The name of the SQLite database file.

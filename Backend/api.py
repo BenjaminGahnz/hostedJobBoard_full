@@ -6,18 +6,14 @@ from typing import List, Optional
 from pathlib import Path
 import math
 from fastapi import Body
-from scrapers.google_jobs_scraper import scrape_detail # Or your scraper function
-from database import Database # Or your database class
+#from scrapers.google_jobs_scraper import scrape_detail 
+from database import Database 
 
-# --- Configuration ---
-# This path logic assumes api.py is in Jobs/Backend/ and the db is in the same directory.
+
 API_DIR = Path(__file__).parent
 DATABASE_PATH = str(API_DIR / "my_jobs.db")
 db = Database("my_jobs.db")
 
-# --- Pydantic Models for Data Validation & Serialization ---
-# These models define the structure for API responses, ensuring type safety
-# and providing clear contracts for the frontend.
 
 class LocationModel(BaseModel):
     city: str
@@ -182,7 +178,7 @@ def get_jobs(
         jobs_list = []
         for job_row in db_jobs:
             job_dict = dict(job_row)
-            # Safely transform location string to object, handling None/NULL values
+            
             loc_str = job_dict.get("location")
             if loc_str and isinstance(loc_str, str):
                 city_country = loc_str.split(',')
@@ -235,7 +231,7 @@ def get_filters(db: sqlite3.Connection = Depends(get_db)):
         )
 
 
-#? R<emoved cause Flask cant run an Playwright GUI which is needed for  captchas
+#? R<emoved because Flask cant run an Playwright GUI which is needed for  captchas
 """
 @app.post("/api/v1/jobs/scrape")
 async def scrape_new_jobs(request: ScrapeRequest): # Changed to 'def'
