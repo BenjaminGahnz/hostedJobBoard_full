@@ -1,0 +1,4 @@
+{
+  "VITE_API_BASE_URL": "https://jobboard-facyfbf4f9hkc0es.switzerlandnorth-01.azurewebsites.net/api/v1",
+  "VITE_SCRAPER_BASE_URL": "https://your-scraper-app.azurewebsites.net"
+}

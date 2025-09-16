@@ -1,37 +1,50 @@
+/// <reference types="vite/client" />
+
 import type { JobListing, FilterOptions, ActiveFilters } from '../types';
 
-// This is the base URL for your FastAPI backend.
-// It must be an absolute URL to the server where your Python API is running.
-const API_BASE_URL = 'http://localhost:8000/api/v1';
+// This promise will be resolved with the content of /config.json, allowing for runtime configuration.
+const configPromise = (async () => {
+  // In development, we bust the cache to always get the latest config.
+  const cacheBust = import.meta.env.DEV ? `?t=${new Date().getTime()}` : '';
+  try {
+    const response = await fetch(`/config.json${cacheBust}`);
+    if (!response.ok) {
+      console.warn(`Could not load /config.json (status: ${response.status}), using environment variables or development defaults.`);
+      return {};
+    }
+    return await response.json();
+  } catch (error) {
+    console.warn('Failed to fetch /config.json, using environment variables or development defaults:', error);
+    return {};
+  }
+})();
 
-// Needed for Listner
-const SCRAPER_API_URL = 'http://localhost:9000';
+// This function gets the base URL, preferring the runtime config,
+// then Vite's env variables, and finally a hardcoded fallback for local development.
+async function getApiBaseUrl(): Promise<string> {
+  const config = await configPromise;
+  return config.VITE_API_BASE_URL || import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1';
+}
 
+async function getScraperBaseUrl(): Promise<string> {
+  const config = await configPromise;
+  return config.VITE_SCRAPER_BASE_URL || import.meta.env.VITE_SCRAPER_BASE_URL || 'http://localhost:9000';
+}
 
-/**
- * A robust fetch wrapper to handle JSON parsing and errors gracefully.
- * This prevents the app from crashing on malformed API responses.
- * @param url The URL to fetch.
- * @param options The standard fetch options (method, headers, body, etc.).
- * @returns The parsed JSON data.
- */
-const apiFetch = async (url: string, options: RequestInit = {}) => {
+const apiFetch = async (endpoint: string, options: RequestInit = {}) => {
+  const baseUrl = await getApiBaseUrl();
+  const url = `${baseUrl}${endpoint}`;
   const response = await fetch(url, options);
 
   if (!response.ok) {
-    // The response is an error. We try to get a meaningful message.
     let errorMessage = `Request failed with status: ${response.status}`;
     try {
-      // Try to parse the error response as JSON (common in FastAPI)
-      const errorJson = await response.json();
-      errorMessage = errorJson.detail || JSON.stringify(errorJson);
+      const errorData = await response.json();
+      errorMessage = errorData.detail || JSON.stringify(errorData);
     } catch (e) {
-      // If parsing fails, the error is likely plain text or HTML.
-      const errorText = await response.text();
-      if (errorText) {
-        // Show the actual text from the server, which is great for debugging.
-        // Truncate to prevent huge HTML pages from breaking the UI.
-        errorMessage = errorText.substring(0, 500);
+      const textError = await response.text();
+      if (textError) {
+        errorMessage = textError.substring(0, 500);
       }
     }
     console.error("API Error Response:", errorMessage);
@@ -39,65 +52,47 @@ const apiFetch = async (url: string, options: RequestInit = {}) => {
   }
 
   try {
-    // The response is OK. We expect JSON, but handle cases where the body might be empty.
     const text = await response.text();
     return text ? JSON.parse(text) : {};
   } catch (e) {
-    // This can happen if the server sends a 200 OK but the body is not valid JSON.
     console.error("Failed to parse successful response as JSON.", e);
     throw new Error("Received an invalid response from the server.");
   }
 };
 
-export const fetchJobs = async (
-  filters: ActiveFilters,
-  page: number,
-  favoritesFilter: { showOnly: boolean; favoriteIds: Set<number> }
-): Promise<{ jobs: JobListing[]; totalPages: number }> => {
-  // Construct query parameters from the filters and pagination state.
+export const fetchJobs = async (filters: ActiveFilters, page: number, favoritesFilter: { showOnly: boolean, favoriteIds: Set<number> }): Promise<{ jobs: JobListing[], totalPages: number }> => {
   const params = new URLSearchParams();
   params.append('page', page.toString());
-  params.append('limit', '12'); // The number of jobs per page.
+  params.append('limit', '12');
+  if (filters.search_query) params.append('search_query', filters.search_query);
+  if (filters.location) params.append('location', filters.location);
+  if (filters.company_name) params.append('company_name', filters.company_name);
 
-  if (filters.search_query) {
-    params.append('search_query', filters.search_query);
-  }
-  if (filters.location) {
-    params.append('location', filters.location);
-  }
-  if (filters.company_name) {
-    params.append('company_name', filters.company_name);
-  }
+  let { jobs, totalPages } = await apiFetch(`/jobs?${params.toString()}`);
 
-  const url = `${API_BASE_URL}/jobs?${params.toString()}`;
-  let { jobs, totalPages } = await apiFetch(url);
-
-  // This filtering is done on the client-side after fetching.
   if (favoritesFilter.showOnly) {
-    jobs = jobs.filter(job => favoritesFilter.favoriteIds.has(job.id));
+      jobs = jobs.filter((job: JobListing) => favoritesFilter.favoriteIds.has(job.id));
   }
-
   return { jobs, totalPages };
 };
 
 export const fetchFilters = async (): Promise<FilterOptions> => {
-  const url = `${API_BASE_URL}/jobs/filters`;
-  return apiFetch(url);
+  return apiFetch('/jobs/filters');
 };
 
-/**
- * Triggers the local Python listener script to start the scraping process.
- * @param query The term to search for new jobs.
- * @returns A confirmation message from the server.
- */
-export const startScraping = async (query: string): Promise<{ message: string }> => {
-  // This now points to your new local_server.py script.
-  const url = `${SCRAPER_API_URL}/scrape`;
-  return apiFetch(url, {
+export const startScraping = async (searchQuery: string): Promise<{ message: string }> => {
+  // This component is disabled in the UI, but if you re-enable it,
+  // it will point to the correct scraper URL.
+  const baseUrl = await getScraperBaseUrl();
+  const url = `${baseUrl}/scrape`;
+  const response = await fetch(url, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ search_query: query }),
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ search_query: searchQuery }),
   });
+  if (!response.ok) {
+      const error = await response.json();
+      throw new Error(error.detail || 'Scraping failed');
+  }
+  return response.json();
 };
